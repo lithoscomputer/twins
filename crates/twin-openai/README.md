@@ -156,8 +156,15 @@ valid OpenAI response:
 ```
 
 The `error` action ends the body immediately. Actions after it are not sent.
+The client receives every action before it. When `error` is the first action,
+the connection closes without a response.
 Set `delay_before_headers_ms` on the raw script to delay the response headers.
 The `content_type` field overrides a `content-type` entry in `headers`.
+
+Raw, transcript, error, and hang scripts carry their own response, so they
+answer any matching request, even one that the twin would otherwise reject,
+such as a JSON schema it does not support or a gateway's own message fields.
+Success scripts and fallback answers still require a valid request.
 
 ## Recorded Contract Fixtures
 

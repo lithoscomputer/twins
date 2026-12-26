@@ -6,11 +6,51 @@ pub mod scenario;
 use self::defaults::{build_default_chat_plan, build_default_response_plan};
 use self::failures::{ExecutionOutcome, SuccessOutcome, TransportOptions};
 use self::plan::ResponsePlan;
-use self::scenario::RequestContext;
+use self::scenario::{RequestContext, Scenario};
 use crate::openai::models::{
-    ChatCompletionsRequest, OpenAiError, ResponsesRequest, ToolChoiceMode,
+    lenient_chat_text, lenient_responses_text, ChatCompletionsRequest, OpenAiError,
+    ResponsesRequest, ToolChoiceMode,
 };
 use crate::state::{AppState, NamespaceKey};
+use serde_json::Value;
+
+/// Answers with a script that carries its own response, when the first
+/// matching scenario has one. Such an answer does not need the request to
+/// pass the twin's validation, so a test can script an answer to any request
+/// that the real API, or a gateway with its own extensions, accepts.
+pub(crate) fn execute_fixed_response(
+    state: &AppState,
+    namespace: &NamespaceKey,
+    endpoint: &str,
+    body: &[u8],
+    request_hash: Option<String>,
+) -> Option<ExecutionOutcome> {
+    let request: Value = serde_json::from_slice(body).ok()?;
+    let (input_text, instructions_text) = if endpoint == "responses" {
+        lenient_responses_text(&request)
+    } else {
+        lenient_chat_text(&request)
+    };
+    let context = RequestContext {
+        endpoint: endpoint.to_owned(),
+        model: request["model"].as_str().unwrap_or_default().to_owned(),
+        stream: request["stream"] == true,
+        metadata: if endpoint == "responses" {
+            request["metadata"].as_object().cloned().unwrap_or_default()
+        } else {
+            serde_json::Map::new()
+        },
+        input_text,
+        instructions_text,
+        request_hash,
+    };
+    let scenario =
+        state.take_matching_scenario_if(namespace, &context, Scenario::has_fixed_response)?;
+    state.log_request(namespace, context, scenario.scenario_id.clone());
+    // Every scripted answer uses up an ID, so later generated IDs stay stable.
+    state.next_response_id(namespace);
+    Some(scenario.execute_for_evaluation())
+}
 
 pub fn execute_responses_request(
     state: &AppState,
@@ -21,9 +61,7 @@ pub fn execute_responses_request(
     request.validate()?;
     let context = responses_context("responses", request, request_hash);
     let scenario = state.take_matching_scenario(namespace, &context);
-    let unmatched_error = (scenario.is_none()
-        && state.config.scenarios_path.is_some()
-        && !state.config.allow_unmatched)
+    let unmatched_error = (scenario.is_none() && state.requires_scenario())
         .then(|| OpenAiError::scenario_not_found(&context.endpoint, &context.model));
     state.log_request(
         namespace,
@@ -97,9 +135,7 @@ pub fn execute_chat_request(
         request_hash,
     };
     let scenario = state.take_matching_scenario(namespace, &context);
-    let unmatched_error = (scenario.is_none()
-        && state.config.scenarios_path.is_some()
-        && !state.config.allow_unmatched)
+    let unmatched_error = (scenario.is_none() && state.requires_scenario())
         .then(|| OpenAiError::scenario_not_found(&context.endpoint, &context.model));
     state.log_request(
         namespace,

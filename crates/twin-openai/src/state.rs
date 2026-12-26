@@ -35,6 +35,7 @@ impl Namespace for NamespaceKey {
 pub struct AppState {
     pub config: Config,
     store: ScenarioStore<Scenario, NamespaceKey>,
+    requires_scenario: bool,
 }
 
 impl AppState {
@@ -43,11 +44,34 @@ impl AppState {
             .scenarios_path
             .as_deref()
             .map(|path| load_scenarios(path, "twin-openai"))
-            .transpose()?
-            .unwrap_or_default();
-        let store =
-            ScenarioStore::new(scenarios, config.request_log_path.as_deref(), "twin-openai")?;
-        Ok(Self { config, store })
+            .transpose()?;
+        Self::build(config, scenarios)
+    }
+
+    /// Uses `scenarios` as the startup template, as if they had been loaded
+    /// from `scenarios_path`, which is ignored.
+    pub fn with_scenarios(config: Config, scenarios: Vec<Scenario>) -> Result<Self> {
+        Self::build(config, Some(scenarios))
+    }
+
+    fn build(config: Config, template: Option<Vec<Scenario>>) -> Result<Self> {
+        let requires_scenario = template.is_some() && !config.allow_unmatched;
+        let store = ScenarioStore::new(
+            template.unwrap_or_default(),
+            config.request_log_path.as_deref(),
+            "twin-openai",
+        )?;
+        Ok(Self {
+            config,
+            store,
+            requires_scenario,
+        })
+    }
+
+    /// Whether an unmatched request fails instead of getting a deterministic
+    /// answer.
+    pub fn requires_scenario(&self) -> bool {
+        self.requires_scenario
     }
 
     pub fn next_response_id(&self, namespace: &NamespaceKey) -> u64 {
@@ -68,6 +92,16 @@ impl AppState {
         request: &RequestContext,
     ) -> Option<Scenario> {
         self.store.take_matching_scenario(namespace, request)
+    }
+
+    pub(crate) fn take_matching_scenario_if(
+        &self,
+        namespace: &NamespaceKey,
+        request: &RequestContext,
+        accept: impl FnOnce(&Scenario) -> bool,
+    ) -> Option<Scenario> {
+        self.store
+            .take_matching_scenario_if(namespace, request, accept)
     }
 
     pub fn log_request(

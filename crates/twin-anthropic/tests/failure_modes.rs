@@ -192,3 +192,17 @@ async fn raw_count_scenarios_and_stream_error_events() {
     assert_eq!(events[0].event.as_deref(), Some("error"));
     assert!(message_from_events(&events).is_err());
 }
+
+#[tokio::test]
+async fn a_raw_script_answers_a_request_that_a_generated_answer_rejects() {
+    let server = spawn(config()).await;
+    let invalid = json!({"model":"claude-test","messages":[{"role":"user","content":"marker"}],"vendor_field":{"a":1}});
+    assert_eq!(
+        server.post("/v1/messages", "a", &invalid).await.status(),
+        400
+    );
+    server.enqueue("a",json!([{"matcher":{"endpoint":"messages","input_contains":"marker"},"script":{"kind":"raw","status":200,"chunks":[{"kind":"text","text":"scripted"}]}}])).await;
+    let response = server.post("/v1/messages", "a", &invalid).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.expect("body"), "scripted");
+}

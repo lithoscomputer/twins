@@ -37,7 +37,8 @@ twin-openai = { git = "https://github.com/lithoscomputer/twins", rev = "<commit-
 ```
 
 The library exports an Axum router through `build_app()` and
-`build_app_with_config()`.
+`build_app_with_config()`. To start from scenarios in memory instead of a file,
+pass `AppState::with_scenarios()` to `app::router()`.
 
 ## Run twin-anthropic
 

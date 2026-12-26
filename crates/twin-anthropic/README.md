@@ -135,7 +135,7 @@ Raw scripts return exact chunks, arbitrary bytes, and body failures:
 }
 ```
 
-A body error ends the stream. Later chunks are not sent. The explicit `content_type` overrides a `content-type` header. Transcript scripts can also inject native SSE `error` events. Partial streams omit terminal events; malformed SSE adds an invalid frame.
+A body error ends the stream. The client receives every earlier chunk, and later chunks are not sent. A body error as the first chunk closes the connection without a response. Raw, transcript, error, and hang scripts answer any matching request, even one that the twin would otherwise reject. The explicit `content_type` overrides a `content-type` header. Transcript scripts can also inject native SSE `error` events. Partial streams omit terminal events; malformed SSE adds an invalid frame.
 
 ## Fixtures and logs
 
