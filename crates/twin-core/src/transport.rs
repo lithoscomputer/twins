@@ -6,6 +6,7 @@ use async_stream::stream;
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderName, HeaderValue, Response, StatusCode};
 use serde::Deserialize;
+use tokio::task::yield_now;
 use tokio::time::sleep;
 
 /// One response-body action in a raw scenario.
@@ -24,7 +25,9 @@ pub enum RawChunk {
         #[serde(default)]
         delay_ms: u64,
     },
-    /// Fails the response body and closes the connection.
+    /// Fails the response body and closes the connection. The client receives
+    /// every earlier chunk first. As the first action, it closes the
+    /// connection without sending a response at all.
     Error {
         message: String,
         #[serde(default)]
@@ -48,7 +51,7 @@ pub async fn raw_response(outcome: RawOutcome) -> Response<Body> {
     }
 
     let body = Body::from_stream(stream! {
-        for chunk in outcome.chunks {
+        for (index, chunk) in outcome.chunks.into_iter().enumerate() {
             match chunk {
                 RawChunk::Text { text, delay_ms } => {
                     delay(delay_ms).await;
@@ -60,6 +63,11 @@ pub async fn raw_response(outcome: RawOutcome) -> Response<Body> {
                 }
                 RawChunk::Error { message, delay_ms } => {
                     delay(delay_ms).await;
+                    if index > 0 {
+                        // Hyper drops what it has buffered when a body fails,
+                        // so let it write the earlier chunks first.
+                        yield_now().await;
+                    }
                     yield Err(io::Error::new(io::ErrorKind::ConnectionReset, message));
                     break;
                 }
