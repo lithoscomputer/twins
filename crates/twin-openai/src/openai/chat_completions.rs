@@ -1,15 +1,14 @@
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::header::RETRY_AFTER;
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::Json;
-use futures_util::future;
 use tokio::time::{sleep, Duration};
 
 use super::models::ChatCompletionsRequest;
-use crate::engine::execute_chat_request;
+use super::responses::fixed_response;
 use crate::engine::failures::ExecutionOutcome;
+use crate::engine::{execute_chat_request, execute_fixed_response};
 use crate::openai::auth;
 use crate::sse::chat_sse_response;
 use crate::state::AppState;
@@ -24,6 +23,17 @@ pub async fn create_chat_completion(
         Err(response) => return response,
     };
 
+    let request_hash = crate::record::request_hash(&body);
+    if let Some(outcome) = execute_fixed_response(
+        &state,
+        &namespace,
+        "chat.completions",
+        &body,
+        request_hash.clone(),
+    ) {
+        return fixed_response(outcome).await;
+    }
+
     // The raw bytes are parsed twice on purpose: `Json::from_bytes` keeps
     // the exact rejection semantics, and the hash of the canonicalized body
     // is what transcript scenarios match on.
@@ -35,7 +45,6 @@ pub async fn create_chat_completion(
                 .into_response();
         }
     };
-    let request_hash = crate::record::request_hash(&body);
 
     match execute_chat_request(&state, &namespace, &request, request_hash) {
         Ok(ExecutionOutcome::Success(success)) => {
@@ -57,36 +66,7 @@ pub async fn create_chat_completion(
                 Json(success.plan.chat_completions_json()).into_response()
             }
         }
-        Ok(ExecutionOutcome::Error(error)) => {
-            if error.delay_before_headers_ms > 0 {
-                sleep(Duration::from_millis(error.delay_before_headers_ms)).await;
-            }
-
-            let mut response = Json(error.body).into_response();
-            *response.status_mut() = error.status;
-            if let Some(retry_after) = error.retry_after {
-                response.headers_mut().insert(
-                    RETRY_AFTER,
-                    retry_after.parse().expect("valid Retry-After header"),
-                );
-            }
-            response
-        }
-        Ok(ExecutionOutcome::Transcript(outcome)) => {
-            crate::sse::transcript_response(outcome).into_response()
-        }
-        Ok(ExecutionOutcome::Raw(outcome)) => crate::transport::raw_response(outcome)
-            .await
-            .into_response(),
-        Ok(ExecutionOutcome::Hang {
-            delay_before_headers_ms,
-        }) => {
-            if delay_before_headers_ms > 0 {
-                sleep(Duration::from_millis(delay_before_headers_ms)).await;
-            }
-            future::pending::<()>().await;
-            unreachable!()
-        }
+        Ok(outcome) => fixed_response(outcome).await,
         Err(error) => error.into_response().into_response(),
     }
 }

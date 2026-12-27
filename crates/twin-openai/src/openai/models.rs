@@ -625,6 +625,76 @@ pub fn normalize_whitespace(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The input and instruction text of a chat request, read without validating
+/// it. Agrees with [`ChatCompletionsRequest`] on every request that parses.
+pub(crate) fn lenient_chat_text(request: &Value) -> (String, String) {
+    let text_for = |roles: &[&str]| {
+        let messages = request["messages"].as_array().into_iter().flatten();
+        lenient_text(messages.filter_map(|message| {
+            roles
+                .contains(&message["role"].as_str()?)
+                .then_some(&message["content"])
+        }))
+    };
+    (
+        or_empty_input(text_for(&["user", "tool"])),
+        text_for(&["system", "developer"]),
+    )
+}
+
+/// The input and instruction text of a Responses request, read without
+/// validating it. Agrees with [`ResponsesRequest`] on every request that
+/// parses.
+pub(crate) fn lenient_responses_text(request: &Value) -> (String, String) {
+    let items = || request["input"].as_array().into_iter().flatten();
+    let is_output = |item: &Value| InputItemKind::from_wire(item["type"].as_str()).is_tool_output();
+    let input = if request["input"].is_string() {
+        lenient_text([&request["input"]])
+    } else {
+        lenient_text(items().filter_map(|item| {
+            if is_output(item) {
+                Some(&item["output"])
+            } else {
+                (item["role"] == "user").then_some(&item["content"])
+            }
+        }))
+    };
+    let system = items().filter(|item| {
+        matches!(item["role"].as_str(), Some("system" | "developer")) && !is_output(item)
+    });
+    let instructions = lenient_text(
+        [&request["instructions"]]
+            .into_iter()
+            .chain(system.map(|item| &item["content"])),
+    );
+    (or_empty_input(input), instructions)
+}
+
+/// Joins text contents, each a string or a list of parts.
+fn lenient_text<'a>(contents: impl IntoIterator<Item = &'a Value>) -> String {
+    let pieces: Vec<&str> = contents
+        .into_iter()
+        .flat_map(|content| match content {
+            Value::String(text) => vec![text.as_str()],
+            Value::Array(parts) => parts
+                .iter()
+                .filter(|part| part["type"] != "output_text")
+                .filter_map(|part| part["text"].as_str())
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    normalize_whitespace(&pieces.join(" "))
+}
+
+fn or_empty_input(text: String) -> String {
+    if text.is_empty() {
+        "empty input".to_owned()
+    } else {
+        text
+    }
+}
+
 /// Accepts all known OpenAI Chat Completions API fields. Unknown top-level
 /// fields are ignored via `#[serde(flatten)]` so the twin stays compatible as
 /// clients add request options.

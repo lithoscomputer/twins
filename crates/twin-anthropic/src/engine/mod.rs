@@ -6,8 +6,10 @@ use crate::state::{AppState, NamespaceKey};
 use scenario::{RequestContext, ScenarioScript};
 use serde_json::Value;
 
-/// Exact recorded exchanges do not need the deterministic generator's schema.
-pub(crate) fn select_recorded_transcript(
+/// Selects a script that carries its own response. Such a script does not
+/// need the deterministic generator's schema, so it also answers requests that
+/// the twin would otherwise reject.
+pub(crate) fn select_fixed_response(
     state: &AppState,
     namespace: &NamespaceKey,
     request: &Value,
@@ -43,7 +45,7 @@ pub(crate) fn select_recorded_transcript(
         request_hash: hash,
     };
     let scenario = state.take_matching_scenario_if(namespace, &context, |s| {
-        s.matcher.request_hash.is_some() && matches!(s.script, ScenarioScript::Transcript { .. })
+        !matches!(s.script, ScenarioScript::Success(_))
     })?;
     state.log_request(namespace, context, scenario.scenario_id);
     Some(scenario.script)
@@ -72,10 +74,7 @@ pub fn select_script(
         request_hash: hash,
     };
     let scenario = state.take_matching_scenario(namespace, &context);
-    let unmatched = !count
-        && scenario.is_none()
-        && state.config.scenarios_path.is_some()
-        && !state.config.allow_unmatched;
+    let unmatched = !count && scenario.is_none() && state.requires_scenario();
     if !count || scenario.is_some() {
         state.log_request(
             namespace,

@@ -53,9 +53,9 @@ async fn handle(state: &AppState, headers: &HeaderMap, body: &[u8], count: bool)
     };
     let hash = crate::record::request_hash(body);
     if let Some(script) =
-        crate::engine::select_recorded_transcript(state, &namespace, &parsed, hash.clone(), count)
+        crate::engine::select_fixed_response(state, &namespace, &parsed, hash.clone(), count)
     {
-        return transcript_response(script);
+        return fixed_response(script).await;
     }
     if count {
         const ALLOWED: &[&str] = &[
@@ -112,6 +112,14 @@ async fn handle(state: &AppState, headers: &HeaderMap, body: &[u8], count: bool)
             apply_headers(&mut response, options.headers);
             response
         }
+        script => fixed_response(script).await,
+    }
+}
+
+/// Renders a script that does not depend on the request.
+async fn fixed_response(script: ScenarioScript) -> Response {
+    match script {
+        ScenarioScript::Success(_) => unreachable!("a success script depends on the request"),
         ScenarioScript::Error {
             status,
             message,

@@ -336,6 +336,12 @@ impl Scenario {
         }
     }
 
+    /// Whether the script carries its own response, so that the answer does
+    /// not depend on the request.
+    pub fn has_fixed_response(&self) -> bool {
+        !matches!(self.script, ScenarioScript::Success { .. })
+    }
+
     /// The evaluation endpoints (`evaluation`, `systemone`) have no
     /// canonical response plan, so only scripts that carry their own bytes
     /// replay: transcript, raw, error, and hang. A success script answers

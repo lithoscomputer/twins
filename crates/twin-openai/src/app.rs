@@ -1,4 +1,5 @@
 use anyhow::Result;
+use axum::extract::DefaultBodyLimit;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -26,7 +27,9 @@ pub fn router(state: AppState) -> Result<Router> {
         router = router.merge(admin::router()).merge(debug_ui::router());
     }
 
-    Ok(router.with_state(state))
+    Ok(router
+        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        .with_state(state))
 }
 
 async fn healthz() -> impl IntoResponse {

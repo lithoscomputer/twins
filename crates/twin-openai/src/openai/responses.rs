@@ -8,8 +8,8 @@ use futures_util::future;
 use tokio::time::{sleep, Duration};
 
 use super::models::ResponsesRequest;
-use crate::engine::execute_responses_request;
 use crate::engine::failures::ExecutionOutcome;
+use crate::engine::{execute_fixed_response, execute_responses_request};
 use crate::openai::auth;
 use crate::sse::responses_sse_response;
 use crate::state::AppState;
@@ -24,6 +24,13 @@ pub async fn create_response(
         Err(response) => return response,
     };
 
+    let request_hash = crate::record::request_hash(&body);
+    if let Some(outcome) =
+        execute_fixed_response(&state, &namespace, "responses", &body, request_hash.clone())
+    {
+        return fixed_response(outcome).await;
+    }
+
     // The raw bytes are parsed twice on purpose: `Json::from_bytes` keeps
     // the exact rejection semantics, and the hash of the canonicalized body
     // is what transcript scenarios match on.
@@ -35,8 +42,6 @@ pub async fn create_response(
                 .into_response();
         }
     };
-    let request_hash = crate::record::request_hash(&body);
-
     let outcome = match execute_responses_request(&state, &namespace, &request, request_hash) {
         Ok(outcome) => outcome,
         Err(error) => return error.into_response().into_response(),
@@ -60,6 +65,14 @@ pub(crate) async fn execution_response(stream: bool, outcome: ExecutionOutcome) 
                 Json(success.plan.responses_json()).into_response()
             }
         }
+        outcome => fixed_response(outcome).await,
+    }
+}
+
+/// Renders an outcome that does not depend on the request.
+pub(crate) async fn fixed_response(outcome: ExecutionOutcome) -> Response {
+    match outcome {
+        ExecutionOutcome::Success(_) => unreachable!("a generated answer depends on the request"),
         ExecutionOutcome::Error(error) => {
             if error.delay_before_headers_ms > 0 {
                 sleep(Duration::from_millis(error.delay_before_headers_ms)).await;
